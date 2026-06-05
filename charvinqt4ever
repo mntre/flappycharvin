@@ -1,0 +1,368 @@
+"""
+Charvin Bird — Arcade State Edition
+==================================
+An artistically enhanced version featuring:
+  - Interactive Start Screen ("Press Space to Fly")
+  - Instant Hotkey Restart Engine ("R" to try again)
+  - Procedural Day/Night Theme Cycles
+  - Flap Particle Spark Trail Systems
+  - Dynamic Motion-Based Feature Tilting
+
+Controls:
+  - Press SPACE or click mouse to flap / start game.
+  - Press R on the Game Over screen to instantly try again.
+"""
+
+import tkinter as tk
+import time
+import random
+
+# ---------------------------------------------------------------------------
+# Canvas size constants
+# ---------------------------------------------------------------------------
+CANVAS_WIDTH  = 400
+CANVAS_HEIGHT = 600
+
+# ---------------------------------------------------------------------------
+# Bird constants
+# ---------------------------------------------------------------------------
+BIRD_RADIUS  = 18    
+BIRD_START_X = 100   
+BIRD_START_Y = 300   
+BIRD_COLOR   = "#FFD700"  
+
+# ---------------------------------------------------------------------------
+# Static Arcade Physics Constants
+# ---------------------------------------------------------------------------
+GRAVITY       = 0.5   
+JUMP_VELOCITY = -9    
+FRAME_DELAY   = 0.03  
+PIPE_GAP      = 160
+PIPE_SPEED    = 3
+PIPE_SPAWN_FREQ = 90   
+
+# Global engine state machine tracking
+game_state = {
+    "mode": "START",          # "START", "PLAYING", "GAMEOVER"
+    "jump_triggered": False,
+    "restart_triggered": False
+}
+
+def trigger_jump(event):
+    """Listens for flight activation prompts across relevant modes."""
+    if game_state["mode"] in ["START", "PLAYING"]:
+        game_state["jump_triggered"] = True
+
+def trigger_restart(event):
+    """Listens for hard reset hotkeys strictly during end states."""
+    if game_state["mode"] == "GAMEOVER":
+        game_state["restart_triggered"] = True
+
+
+# ===========================================================================
+# Background Scenery & Procedural Theme Engine
+# ===========================================================================
+
+def draw_sky_gradient(canvas):
+    """Draws a base layout of color bands that can be recolored on the fly."""
+    bands = []
+    for y in range(0, CANVAS_HEIGHT, 6):  
+        band = canvas.create_rectangle(0, y, CANVAS_WIDTH, y + 6, fill="", outline="")
+        bands.append(band)
+    return bands
+
+def update_sky_theme(canvas, bands, score):
+    """Gradually transitions structural environmental colors based on score."""
+    phase = (score // 15) % 3  # Shift environment theme every 15 points
+    
+    if phase == 0:    # Vaporwave Sunset
+        top_rgb, bot_rgb = (43, 22, 78), (235, 90, 95)
+    elif phase == 1:  # Cyber Midnight
+        top_rgb, bot_rgb = (10, 15, 45), (100, 30, 160)
+    else:             # Nuclear Neon Dawn
+        top_rgb, bot_rgb = (25, 5, 30), (255, 110, 40)
+
+    for i, band in enumerate(bands):
+        ratio = i / len(bands)
+        r = int(top_rgb[0] + (bot_rgb[0] - top_rgb[0]) * ratio)
+        g = int(top_rgb[1] + (bot_rgb[1] - top_rgb[1]) * ratio)
+        b = int(top_rgb[2] + (bot_rgb[2] - top_rgb[2]) * ratio)
+        canvas.itemconfig(band, fill=f"#{r:02x}{g:02x}{b:02x}")
+
+def draw_scenery(canvas):
+    """Renders the central low-hanging vaporwave backdrop sun."""
+    return canvas.create_oval(100, 280, 300, 480, fill="#FFAC41", outline="")
+
+def create_parallax_clouds(canvas):
+    """Generates slow drifting structural aesthetic clouds."""
+    clouds = []
+    for _ in range(4):
+        cx = random.randint(0, CANVAS_WIDTH)
+        cy = random.randint(40, 220)
+        speed = random.uniform(0.2, 0.6)
+        c1 = canvas.create_oval(cx, cy, cx + 70, cy + 35, fill="#FFE5EC", outline="")
+        c2 = canvas.create_oval(cx + 20, cy - 15, cx + 55, cy + 20, fill="#FFE5EC", outline="")
+        clouds.append({"ids": (c1, c2), "speed": speed, "x": cx})
+    return clouds
+
+def move_clouds(canvas, clouds):
+    """Scrolls decorative ambient scenery left at independent parallax rates."""
+    for cloud in clouds:
+        cloud["x"] -= cloud["speed"]
+        canvas.move(cloud["ids"][0], -cloud["speed"], 0)
+        canvas.move(cloud["ids"][1], -cloud["speed"], 0)
+        if cloud["x"] < -100:
+            canvas.move(cloud["ids"][0], CANVAS_WIDTH + 150, 0)
+            canvas.move(cloud["ids"][1], CANVAS_WIDTH + 150, 0)
+            cloud["x"] += CANVAS_WIDTH + 150
+
+
+# ===========================================================================
+# Particle Engine VFX
+# ===========================================================================
+
+def spawn_particles(canvas, particles, x, y):
+    """Creates a small trailing cluster of fading sparks right behind the bird."""
+    for _ in range(5):
+        vx = random.uniform(-4, -1)
+        vy = random.uniform(-1.5, 1.5)
+        size = random.randint(4, 6)
+        p_id = canvas.create_oval(x, y, x + size, y + size, fill="#00FFFF", outline="")
+        particles.append({"id": p_id, "vx": vx, "vy": vy, "life": 12})
+
+def update_particles(canvas, particles):
+    """Tracks ongoing physics vectors and systematically drops dead particles."""
+    dead_particles = []
+    for p in particles:
+        canvas.move(p["id"], p["vx"], p["vy"])
+        p["life"] -= 1
+        if p["life"] <= 0:
+            dead_particles.append(p)
+            canvas.delete(p["id"])
+    for p in dead_particles:
+        particles.remove(p)
+
+
+# ===========================================================================
+# Bird Rendering & Dynamic Tilt Shifting
+# ===========================================================================
+
+def make_bird(canvas):
+    """Draws grouped vector components forming the player's core avatar."""
+    left, top = BIRD_START_X - BIRD_RADIUS, BIRD_START_Y - BIRD_RADIUS
+    right, bottom = BIRD_START_X + BIRD_RADIUS, BIRD_START_Y + BIRD_RADIUS
+    
+    body = canvas.create_oval(left, top, right, bottom, fill=BIRD_COLOR, outline="#D2691E", width=2)
+    eye  = canvas.create_oval(right - 14, top + 8, right - 6, top + 16, fill="white", outline="black")
+    pupil = canvas.create_oval(right - 10, top + 10, right - 7, top + 13, fill="black", outline="")
+    wing = canvas.create_oval(left + 4, top + 12, left + 20, top + 24, fill="#FF6347", outline="#B22222")
+    
+    return {"body": body, "eye": eye, "pupil": pupil, "wing": wing}
+
+def update_bird_visuals(canvas, bird, velocity):
+    """Simulates realistic structural rotation tilting by scaling structural offsets."""
+    tilt_offset = int(velocity * 0.8)
+    tilt_offset = max(-6, min(8, tilt_offset)) # clamp thresholds safely
+    
+    b_coords = canvas.coords(bird["body"])
+    if b_coords:
+        bx, by = b_coords[0] + BIRD_RADIUS, b_coords[1] + BIRD_RADIUS
+        canvas.coords(bird["wing"], bx - 14, by + tilt_offset - 2, bx + 2, by + tilt_offset + 10)
+        canvas.coords(bird["eye"], bx + 4, by - 10 + (tilt_offset // 2), bx + 12, by - 2 + (tilt_offset // 2))
+        canvas.coords(bird["pupil"], bx + 8, by - 8 + (tilt_offset // 2), bx + 11, by - 5 + (tilt_offset // 2))
+
+def get_bird_bbox(canvas, bird):
+    coords = canvas.coords(bird["body"])
+    return coords if coords else [0, 0, 0, 0]
+
+
+# ===========================================================================
+# Obstacle Pipes Engine
+# ===========================================================================
+
+def spawn_pipe_pair(canvas, pipes):
+    """Spawns 8-bit themed pipes extending across randomized gap spaces."""
+    gap_centre = random.randint(PIPE_GAP // 2 + 60, CANVAS_HEIGHT - PIPE_GAP // 2 - 60)
+    gap_top    = gap_centre - PIPE_GAP // 2
+    gap_bottom = gap_centre + PIPE_GAP // 2
+    pipe_width = 65
+
+    t_body = canvas.create_rectangle(CANVAS_WIDTH + 5, 0, CANVAS_WIDTH + pipe_width - 5, gap_top - 22, fill="#73BF37", outline="#1A4300", width=2)
+    t_lip  = canvas.create_rectangle(CANVAS_WIDTH, gap_top - 22, CANVAS_WIDTH + pipe_width, gap_top, fill="#92E141", outline="#1A4300", width=2)
+    b_lip  = canvas.create_rectangle(CANVAS_WIDTH, gap_bottom, CANVAS_WIDTH + pipe_width, gap_bottom + 22, fill="#92E141", outline="#1A4300", width=2)
+    b_body = canvas.create_rectangle(CANVAS_WIDTH + 5, gap_bottom + 22, CANVAS_WIDTH + pipe_width - 5, CANVAS_HEIGHT, fill="#73BF37", outline="#1A4300", width=2)
+
+    pipes.extend([t_body, t_lip, b_lip, b_body])
+
+def move_pipes(canvas, pipes):
+    for p in pipes: canvas.move(p, -PIPE_SPEED, 0)
+
+def remove_offscreen_pipes(canvas, pipes):
+    for p in list(pipes):
+        c = canvas.coords(p)
+        if c and c[2] < 0:
+            canvas.delete(p)
+            pipes.remove(p)
+
+
+# ===========================================================================
+# Interface Overlay Managers (UI Screens)
+# ===========================================================================
+
+def show_start_screen(canvas):
+    """Draws a flashing, inviting interactive starter layout."""
+    box = canvas.create_rectangle(40, 180, 360, 360, fill="#111111", outline="#FFAC41", width=3)
+    t1  = canvas.create_text(CANVAS_WIDTH // 2, 230, text="CHARVIN BIRD", font="Impact 36", fill="#FFAC41")
+    t2  = canvas.create_text(CANVAS_WIDTH // 2, 300, text="PRESS SPACE TO FLY", font="Helvetica 14 bold", fill="white")
+    return [box, t1, t2]
+
+def show_game_over_screen(canvas, score):
+    """Draws a stylized menu panel explaining structural score data and reset mappings."""
+    box = canvas.create_rectangle(40, 180, 360, 400, fill="#111111", outline="#FF3333", width=3)
+    t1  = canvas.create_text(CANVAS_WIDTH // 2, 230, text="GAME OVER", font="Impact 36", fill="#FF3333")
+    t2  = canvas.create_text(CANVAS_WIDTH // 2, 295, text=f"Final Score: {score}", font="Helvetica 18 bold", fill="white")
+    t3  = canvas.create_text(CANVAS_WIDTH // 2, 355, text="Press 'R' to Fly Again", font="Helvetica 13 italic", fill="#00FFFF")
+    return [box, t1, t2, t3]
+
+
+# ===========================================================================
+# Main Application Assembly Flow
+# ===========================================================================
+
+def main():
+    root = tk.Tk()
+    root.title("Charvin Bird — Arcade State Edition")
+    root.resizable(False, False)
+
+    canvas = tk.Canvas(root, width=CANVAS_WIDTH, height=CANVAS_HEIGHT, highlightthickness=0)
+    canvas.pack()
+
+    # Create structural background assets
+    sky_bands = draw_sky_gradient(canvas)
+    sun_id = draw_scenery(canvas)
+    clouds = create_parallax_clouds(canvas)
+
+    # Global hardware tracking hooks
+    root.bind("<space>", trigger_jump)
+    root.bind("<Button-1>", trigger_jump)
+    root.bind("<r>", trigger_restart)
+    root.bind("<R>", trigger_restart)
+
+    # Live UI score labels
+    canvas.create_rectangle(10, 10, 130, 42, fill="#111111", outline="#FFAC41", width=2)
+    score_id = canvas.create_text(20, 16, anchor="nw", text="Score: 0", font="Helvetica 12 bold", fill="#FFAC41")
+
+    # Tracking instance declarations
+    bird = None
+    pipes, particles = [], []
+    raw_score, frame_count, velocity = 0, 0, 0
+    active_ui_elements = []
+
+    while True:
+        display_score = raw_score // 10
+        canvas.itemconfig(score_id, text=f"Score: {display_score}")
+
+        # -------------------------------------------------------------------
+        # STATE A: WELCOME / START SCREEN
+        # -------------------------------------------------------------------
+        if game_state["mode"] == "START":
+            if not active_ui_elements:
+                # Spawn character baseline models and display welcome screen
+                if bird: 
+                    for comp in bird.values(): canvas.delete(comp)
+                bird = make_bird(canvas)
+                active_ui_elements = show_start_screen(canvas)
+                raw_score, frame_count, velocity = 0, 0, 0
+            
+            move_clouds(canvas, clouds)
+            update_sky_theme(canvas, sky_bands, display_score)
+
+            if game_state["jump_triggered"]:
+                # Transition into standard running loop structures
+                for element in active_ui_elements: canvas.delete(element)
+                active_ui_elements.clear()
+                velocity = JUMP_VELOCITY
+                game_state["jump_triggered"] = False
+                game_state["mode"] = "PLAYING"
+
+        # -------------------------------------------------------------------
+        # STATE B: ACTIVE RUNNING GAMEPLAY LOOP
+        # -------------------------------------------------------------------
+        elif game_state["mode"] == "PLAYING":
+            if game_state["jump_triggered"]:
+                velocity = JUMP_VELOCITY
+                game_state["jump_triggered"] = False  
+                bbox = get_bird_bbox(canvas, bird)
+                spawn_particles(canvas, particles, bbox[0], bbox[1] + BIRD_RADIUS)
+
+            velocity += GRAVITY
+            for comp in bird.values(): canvas.move(comp, 0, velocity)
+
+            # Frame asset tick runs
+            move_clouds(canvas, clouds)
+            update_particles(canvas, particles)
+            update_sky_theme(canvas, sky_bands, display_score)
+
+            if frame_count % PIPE_SPAWN_FREQ == 0:
+                spawn_pipe_pair(canvas, pipes)
+
+            move_pipes(canvas, pipes)
+            remove_offscreen_pipes(canvas, pipes)
+            raw_score += 1
+            update_bird_visuals(canvas, bird, velocity)
+
+            # Boundaries crash checking
+            try:
+                bbox = get_bird_bbox(canvas, bird)
+                bird_left, bird_top, bird_right, bird_bottom = bbox[0], bbox[1], bbox[2], bbox[3]
+            except IndexError:
+                return
+
+            if bird_top <= 0 or bird_bottom >= CANVAS_HEIGHT:
+                game_state["mode"] = "GAMEOVER"
+
+            overlapping = canvas.find_overlapping(bird_left, bird_top, bird_right, bird_bottom)
+            for p_id in pipes:
+                if p_id in overlapping:
+                    game_state["mode"] = "GAMEOVER"
+
+            frame_count += 1
+
+        # -------------------------------------------------------------------
+        # STATE C: END / GAME OVER SCREEN
+        # -------------------------------------------------------------------
+        elif game_state["mode"] == "GAMEOVER":
+            if not active_ui_elements:
+                active_ui_elements = show_game_over_screen(canvas, display_score)
+                game_state["restart_triggered"] = False
+
+            if game_state["restart_triggered"]:
+                # Clear active game assets and reload start parameters
+                for element in active_ui_elements: canvas.delete(element)
+                active_ui_elements.clear()
+                for p in pipes: canvas.delete(p)
+                for p in particles: canvas.delete(p["id"])
+                pipes.clear()
+                particles.clear()
+                
+                game_state["restart_triggered"] = False
+                game_state["jump_triggered"] = False
+                game_state["mode"] = "START"
+
+        # Ensure UI structural layers stay clean and stacked over backdrop systems
+        canvas.tag_raise(sun_id)
+        for cloud in clouds:
+            for c_id in cloud["ids"]: canvas.tag_raise(c_id)
+        for p in pipes: canvas.tag_raise(p)
+        for p in particles: canvas.tag_raise(p["id"])
+        if bird:
+            for comp in bird.values(): canvas.tag_raise(comp)
+        canvas.tag_raise(score_id)
+        for element in active_ui_elements: canvas.tag_raise(element)
+
+        root.update()
+        time.sleep(FRAME_DELAY)
+
+
+if __name__ == "__main__":
+    main()
